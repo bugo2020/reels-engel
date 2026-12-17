@@ -73,15 +73,78 @@ jobs:
 
           import android.app.Activity;
           import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.os.Bundle;
+          import android.os.Handler;
           import android.provider.Settings;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
 
           public class MainActivity extends Activity {
+              static final long BREAK = 15 * 60 * 1000L;
+              static final long COOLDOWN = 60 * 60 * 1000L;
+              TextView info;
+              Handler h = new Handler();
+              Runnable tick = new Runnable() {
+                  public void run() { refresh(); h.postDelayed(this, 1000); }
+              };
+
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                  finish();
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setGravity(Gravity.CENTER);
+                  l.setPadding(48, 48, 48, 48);
+                  info = new TextView(this);
+                  info.setTextSize(20);
+                  info.setGravity(Gravity.CENTER);
+                  Button start = new Button(this);
+                  start.setText("Mola ba\u015flat (15 dk)");
+                  start.setOnClickListener(v -> startBreak());
+                  Button acc = new Button(this);
+                  acc.setText("Eri\u015filebilirlik ayarlar\u0131");
+                  acc.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+                  l.addView(info);
+                  l.addView(start);
+                  l.addView(acc);
+                  setContentView(l);
+              }
+
+              @Override protected void onResume() { super.onResume(); h.post(tick); }
+              @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); }
+
+              void startBreak() {
+                  SharedPreferences p = getSharedPreferences("p", MODE_PRIVATE);
+                  long now = System.currentTimeMillis();
+                  if (now < p.getLong("end", 0)) return;
+                  if (now < p.getLong("next", 0)) {
+                      Toast.makeText(this, "Hen\u00fcz mola hakk\u0131n yok", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+                  p.edit().putLong("end", now + BREAK).putLong("next", now + COOLDOWN).apply();
+                  refresh();
+              }
+
+              void refresh() {
+                  SharedPreferences p = getSharedPreferences("p", MODE_PRIVATE);
+                  long now = System.currentTimeMillis();
+                  long end = p.getLong("end", 0), next = p.getLong("next", 0);
+                  if (now < end) {
+                      info.setText("Mola s\u00fcr\u00fcyor, kalan: " + fmt(end - now));
+                  } else if (now < next) {
+                      info.setText("Instagram kapal\u0131.\nYeni mola: " + fmt(next - now) + " sonra");
+                  } else {
+                      info.setText("Instagram kapal\u0131.\nMola ba\u015flatabilirsin.");
+                  }
+              }
+
+              String fmt(long ms) {
+                  long s = ms / 1000;
+                  return String.format("%d:%02d", s / 60, s % 60);
               }
           }
           EOF
@@ -90,6 +153,7 @@ jobs:
           package com.reels.engel;
 
           import android.accessibilityservice.AccessibilityService;
+          import android.content.SharedPreferences;
           import android.os.SystemClock;
           import android.view.accessibility.AccessibilityEvent;
           import android.view.accessibility.AccessibilityNodeInfo;
@@ -101,6 +165,12 @@ jobs:
               public void onAccessibilityEvent(AccessibilityEvent e) {
                   long now = SystemClock.uptimeMillis();
                   if (now - last < 1200) return;
+                  SharedPreferences p = getSharedPreferences("p", MODE_PRIVATE);
+                  if (System.currentTimeMillis() > p.getLong("end", 0)) {
+                      last = now;
+                      performGlobalAction(GLOBAL_ACTION_HOME);
+                      return;
+                  }
                   AccessibilityNodeInfo root = getRootInActiveWindow();
                   if (root == null) return;
                   for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(
@@ -122,3 +192,4 @@ jobs:
         with:
           name: ReelsEngel
           path: app/build/outputs/apk/debug/app-debug.apk
+
